@@ -26,6 +26,8 @@
 | 改触发旧局的历史→分支结论翻转；恢复/换根可直接办理；缺依据指出补哪次见证 | `demo history` + `test_changing_history_flips_verdict` |
 | 另一台落子器实际回放导出棋谱 | `gocamp/replayer.py`（逐手落子、复算提子） |
 | 普通阅读器可打开已交分支；未许可旧谱不能附在根节点 | `gocamp/sgf.py`（标准 SGF 属性；导入校验族号与根指纹） |
+| 两步连续枝往返后仍是父子链，一步枝按真实前缀读回 | `gocamp/sgf.py`（`_line_to_chain`、`BranchPath`/`PathStep` 节点身份）+ `tests/test_teaching.py` |
+| 讲台按枝步授权、顺序落账、换师同意、唯一讲位、请求去向与班号查询 | `gocamp/teaching.py`（`TeachingService`、`run_desk_scenario`、JSON 台账） |
 
 ## 核心机制：为什么同盘可以异史
 
@@ -56,7 +58,38 @@ python -m gocamp.demo quota      # 有限答询名额，不能预签所有争点
 python -m gocamp.demo history    # 改历史翻转结论、换根/换目标直接办理
 python -m gocamp.demo replay     # 另一台落子器实际回放导出 SGF
 python -m gocamp.demo sgf        # 阅读器可打开、未许可旧谱被拒
+python -m gocamp.teaching verify-sgf  # 两步枝连续 + 一步枝真实路径 + 同坐标异节点
+python -m gocamp.teaching run --store /tmp/gocamp-teaching-ledger.json
+python -m gocamp.teaching query CLASS-YI-02 --store /tmp/gocamp-teaching-ledger.json
+python -m gocamp.teaching query CLASS-BING-03 --store /tmp/gocamp-teaching-ledger.json
+python -m gocamp.teaching audit --store /tmp/gocamp-teaching-ledger.json
 ```
+
+## 讲台路径与当日讲位方案
+
+`gocamp.teaching` 在同一棵 3 路公开谱上复原三条合法路径；所有进度都用
+`root_id + 完整有序前缀` 派生的 `node_id` 定位，坐标相同但父路径不同的手不算同一枝：
+
+- 共享两步段：白 `B3`（SGF `ba`）→ 黑 `C1`（SGF `cc`）。
+- 甲枝 `JIA`：共享两后接白 `A1`、黑 `C3`，共 4 手；十点由具名教师**韩全**持 1–4 步全段许可。
+- 乙枝 `YI`：共享两后在分叉点接白 `A2`、黑 `A1`，共 4 手；09:00 **沈路**持甲乙首段许可讲 1–2，
+  09:15 **顾续**仅持乙枝 3–4 步许可接讲，09:14 留有与第 2 手实际节点对齐的学生换师同意。
+- 丙枝 `BING`：白 `A1` → 黑 `C1`，共 2 手；这两个坐标虽分别与甲枝第 3 手、共享第 2 手同点，
+  但节点身份不同。验收加练由**温行**在常规服务席带完，不占用唯一现场讲位。
+
+当日只拨一个现场讲位，执行并保留的完整现场方案是 `PLAN-YI-EARLY`：
+
+| 时间 | 班号 | 具名教师/段 | 结果 |
+| --- | --- | --- | --- |
+| 09:00–09:15 | `CLASS-YI-02` | 沈路：YI 第 1–2 手（共享段） | 已落账并占讲位 |
+| 09:14 | `CLASS-YI-02` | 周乙同意沈路→顾续，边界=YI 第 2 手节点 | `CONSENT-YI-HANDOFF-001` |
+| 09:15–09:30 | `CLASS-YI-02` | 顾续：YI 第 3–4 手（从实际分叉后的 A2 起） | 乙班 09:30 离场前整枝完成 |
+| 10:00–10:30 | `CLASS-JIA-01` | 候选韩全：JIA 1–4 手 | 讲位已日级分配给乙方案；请求转 `waitlist:2026-12-06`，无已讲步骤 |
+| 11:00–11:20 | `CLASS-BING-03` | 温行：BING 第 1–2 手 | 同一台账服务下另完成一条未用过的分支 |
+
+`run` 会把完整台账写到 `--store` 指定的 JSON；随后 `query <班号>` 可查具名教师、
+段区间、每手 `node_id`、时间和同意号。测试覆盖“无权枝即使有空位也拒绝”“跳步拒绝”
+“换师同意错配/缺失不落后段”“第二套现场方案被讲位拒绝”“JSON 读回报告一致”。
 
 ## 测试
 
@@ -64,8 +97,10 @@ python -m gocamp.demo sgf        # 阅读器可打开、未许可旧谱被拒
 python -m unittest discover -s tests -v
 ```
 
-18 个用例覆盖：提子/自杀/轮次、复现对同盘异史、外借包无泄露、篡改/错钥验签失败、
-名额限制、可换题教具、挂起补件、本地重复、SGF 往返与旧谱拒收、回放器提子复算。
+25 个用例覆盖：提子/自杀/轮次、复现对同盘异史、外借包无泄露、篡改/错钥验签失败、
+名额限制、可换题教具、挂起补件、本地重复、SGF 往返与旧谱拒收、回放器提子复算，
+以及两步连续枝修复、路径节点防同坐标误计、讲台授权/跳步/换师同意/唯一讲位/
+冲突请求去向/丙枝加练/台账原样读回。
 
 ## 设计边界与生产化提示
 
